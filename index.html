@@ -120,7 +120,7 @@
         <!-- Player -->
         <section class="bg-bgCard rounded-3xl overflow-hidden border border-white/10 shadow-2xl">
             <div id="playerContainer" class="relative bg-black aspect-video w-full">
-                <video id="videoPlayer" controls playsinline class="w-full h-full object-contain bg-black">
+                <video id="videoPlayer" controls playsinline webkit-playsinline preload="auto" x-webkit-airplay="deny" disablepictureinpicture class="w-full h-full object-contain bg-black">
                     Browserul tău nu suportă redarea video HTML5.
                 </video>
                 <!-- Overlay subtitrare sincronizat (fallback când proxy-urile/CORS blochează <track>) -->
@@ -274,6 +274,7 @@ let hlsInstance = null;
 let activeSubtitleBlobUrl = null;
 let parsedCues = [];
 let overlaySubtitleActive = false;
+let subtitleRafId = null;
 
 const videoPlayer = document.getElementById('videoPlayer');
 const playerContainer = document.getElementById('playerContainer');
@@ -509,7 +510,26 @@ function parseSubtitlesToCues(rawText) {
     return cues;
 }
 
+function stopSubtitleLoop() {
+    if (subtitleRafId) {
+        cancelAnimationFrame(subtitleRafId);
+        subtitleRafId = null;
+    }
+}
+
+function startSubtitleLoop() {
+    stopSubtitleLoop();
+    const tick = () => {
+        if (overlaySubtitleActive) {
+            updateSubtitleOverlay();
+            subtitleRafId = requestAnimationFrame(tick);
+        }
+    };
+    subtitleRafId = requestAnimationFrame(tick);
+}
+
 function clearExistingSubtitles() {
+    stopSubtitleLoop();
     videoPlayer.querySelectorAll('track').forEach(t => t.remove());
     if (activeSubtitleBlobUrl) {
         URL.revokeObjectURL(activeSubtitleBlobUrl);
@@ -525,7 +545,7 @@ function forceShowFirstTrack() {
     setTimeout(() => {
         if (videoPlayer.textTracks && videoPlayer.textTracks.length > 0) {
             for (let i = 0; i < videoPlayer.textTracks.length; i++) {
-                videoPlayer.textTracks[i].mode = i === 0 ? 'showing' : 'disabled';
+                videoPlayer.textTracks[i].mode = overlaySubtitleActive ? 'hidden' : (i === 0 ? 'showing' : 'disabled');
             }
         }
     }, 200);
@@ -550,11 +570,16 @@ function attachVttBlobSubtitle(vttContent, labelText) {
 }
 
 function activateOverlaySubtitles(rawText, labelText) {
-    clearExistingSubtitles();
     parsedCues = parseSubtitlesToCues(rawText);
     if (parsedCues.length === 0) return false;
     overlaySubtitleActive = true;
+    if (videoPlayer.textTracks && videoPlayer.textTracks.length > 0) {
+        for (let i = 0; i < videoPlayer.textTracks.length; i++) {
+            videoPlayer.textTracks[i].mode = 'hidden';
+        }
+    }
     updateSubtitleOverlay();
+    startSubtitleLoop();
     setSubtitleStatus('success', labelText);
     return true;
 }
@@ -656,7 +681,7 @@ async function loadSubtitleForMovie(subtitleUrl) {
                 : rawText;
 
             attachVttBlobSubtitle(vttContent, 'Subtitrare RO');
-            activateOverlaySubtitles(rawText, 'Subtitrare RO (sync)');
+            activateOverlaySubtitles(rawText, 'Subtitrare RO (intern)');
             console.log(`[sub] succes cu ${attempt.label}`);
             return;
         } catch (err) {
@@ -715,8 +740,19 @@ async function loadSubtitleForMovie(subtitleUrl) {
 }
 
 /**********************************************************
- * REDARE VIDEO
+ * REDARE VIDEO (FORȚAT ÎN PLAYERUL INTERN)
  **********************************************************/
+function forceInternalPlay() {
+    const playPromise = videoPlayer.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+            // Dacă autoplay-ul cu sunet este blocat de browser, încercăm o singură dată mute -> play
+            videoPlayer.muted = true;
+            videoPlayer.play().catch(() => {});
+        });
+    }
+}
+
 function playMovie(index, autoPlay = true) {
     if (index < 0 || index >= movies.length) {
         if (playerEmptyState) playerEmptyState.classList.remove('hidden');
@@ -752,22 +788,32 @@ function playMovie(index, autoPlay = true) {
 
     if (isHls) {
         if (typeof Hls !== 'undefined' && Hls.isSupported()) {
-            hlsInstance = new Hls({ enableWorker: true });
+            hlsInstance = new Hls({
+                enableWorker: true,
+                lowLatencyMode: false,
+                backBufferLength: 60
+            });
             hlsInstance.loadSource(videoUrl);
             hlsInstance.attachMedia(videoPlayer);
             hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
                 forceShowFirstTrack();
-                if (autoPlay) videoPlayer.play().catch(() => {});
+                if (autoPlay) forceInternalPlay();
+            });
+            hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+                if (data && data.fatal) {
+                    if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hlsInstance.startLoad();
+                    else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hlsInstance.recoverMediaError();
+                }
             });
         } else if (videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
             videoPlayer.src = videoUrl;
-            if (autoPlay) videoPlayer.play().catch(() => {});
+            if (autoPlay) forceInternalPlay();
         } else {
             showToast('Browserul tău nu suportă streamuri HLS.', 'error');
         }
     } else {
         videoPlayer.src = videoUrl;
-        if (autoPlay) videoPlayer.play().catch(() => {});
+        if (autoPlay) forceInternalPlay();
     }
 
     renderCatalog();
@@ -919,6 +965,10 @@ function renderPagination(totalPages) {
  **********************************************************/
 videoPlayer.addEventListener('timeupdate', updateSubtitleOverlay);
 videoPlayer.addEventListener('seeking', updateSubtitleOverlay);
+videoPlayer.addEventListener('play', () => {
+    if (overlaySubtitleActive) startSubtitleLoop();
+});
+videoPlayer.addEventListener('pause', stopSubtitleLoop);
 document.addEventListener('fullscreenchange', () => {
     const fsEl = document.fullscreenElement;
     if (fsEl && fsEl.contains(videoPlayer) && subtitleOverlay.parentElement !== fsEl) {
@@ -926,6 +976,7 @@ document.addEventListener('fullscreenchange', () => {
     } else if (!fsEl && subtitleOverlay.parentElement !== playerContainer) {
         playerContainer.appendChild(subtitleOverlay);
     }
+    if (overlaySubtitleActive) updateSubtitleOverlay();
 });
 
 document.getElementById('btnImportFile').addEventListener('click', () => jsonFileInput.click());
@@ -960,7 +1011,7 @@ localSubtitleInput.addEventListener('change', (e) => {
             ? srtToVtt(rawText)
             : rawText;
         attachVttBlobSubtitle(vttContent, `Local (${file.name})`);
-        setSubtitleStatus('success', 'Subtitrare locală activă');
+        activateOverlaySubtitles(rawText, `Local (${file.name})`);
         showToast(`Subtitrarea "${file.name}" a fost încărcată!`, 'success');
     };
     reader.readAsText(file, 'UTF-8');
@@ -1054,7 +1105,7 @@ window.addEventListener('keydown', (e) => {
     if (tag === 'input' || tag === 'textarea') return;
     if (e.code === 'Space') {
         e.preventDefault();
-        if (videoPlayer.paused) videoPlayer.play().catch(() => {});
+        if (videoPlayer.paused) forceInternalPlay();
         else videoPlayer.pause();
     } else if (e.code === 'ArrowRight') {
         e.preventDefault();
