@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="ro" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CineStream Player v2 – VeziPlayer Compatible</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        bgMain: '#0f0f13',
+                        bgCard: '#1a1a24',
+                        bgCardHover: '#232332',
+                        accent: '#e50914',
+                        accentHover: '#ff1f2c',
+                        accentOrange: '#f97316',
+                        accentViolet: '#7c3aed',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0f0f13; color: #f3f4f6; font-family: 'Inter', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #0f0f13; }
+        ::-webkit-scrollbar-thumb { background: #2e2e3e; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #47475e; }
+        video::cue {
+            background-color: transparent;
+            color: var(--sub-color, #ffffff);
+            font-family: var(--sub-font, 'Inter', sans-serif);
+            font-size: var(--sub-size, 1.25rem);
+            font-weight: var(--sub-weight, 600);
+            text-shadow: var(--sub-shadow, 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000);
+        }
+        .drag-overlay { opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+        .drag-overlay.active { opacity: 1; pointer-events: all; }
+        @keyframes pulse-border {
+            0%, 100% { box-shadow: 0 0 0 2px #e50914, 0 8px 25px -5px rgba(229, 9, 20, 0.35); }
+            50% { box-shadow: 0 0 0 2px #ff3b47, 0 8px 30px -5px rgba(229, 9, 20, 0.55); }
+        }
+        .active-movie-card { animation: pulse-border 2.5s infinite; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-accent selection:text-white">
+
+    <!-- Overlay Drag & Drop -->
+    <div id="dragOverlay" class="drag-overlay fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6">
+        <div class="border-2 border-dashed border-accent rounded-3xl p-12 max-w-lg w-full text-center bg-bgCard/90 shadow-2xl">
+            <div class="w-20 h-20 mx-auto mb-5 rounded-full bg-accent/20 flex items-center justify-center text-accent">
+                <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+            </div>
+            <h2 class="text-2xl font-bold text-white mb-2">Plasează fișierul JSON aici</h2>
+            <p class="text-gray-400">Lista de filme / episoade va fi importată automat.</p>
+        </div>
+    </div>
+
+    <!-- Toast container -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Header -->
+    <header class="sticky top-0 z-30 bg-bgMain/90 backdrop-blur-md border-b border-white/10">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-2.5 shrink-0">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-accent to-accentViolet flex items-center justify-center shadow-lg shadow-accent/20">
+                    <svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                </div>
+                <span class="text-xl font-extrabold tracking-tight text-white">Cine<span class="text-accent">Stream</span> <span class="text-xs font-medium text-gray-400 ml-1">v2</span></span>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar py-1">
+                <input type="file" id="jsonFileInput" accept=".json,application/json" class="hidden">
+                <input type="file" id="localSubtitleInput" accept=".srt,.vtt,text/vtt,application/x-subrip" class="hidden">
+
+                <button id="btnImportFile" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-accent hover:bg-accentHover text-white text-sm font-semibold transition-all shadow-lg shadow-accent/25 shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                    <span>Importă JSON</span>
+                </button>
+
+                <button id="btnOpenPasteModal" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-bgCard hover:bg-bgCardHover border border-white/10 text-gray-200 text-sm font-medium transition-all shrink-0">
+                    <svg class="w-4 h-4 text-accentViolet" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+                    <span class="hidden sm:inline">Paste JSON</span>
+                </button>
+
+                <button id="btnDownloadSample" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-bgCard hover:bg-bgCardHover border border-white/10 text-gray-200 text-sm font-medium transition-all shrink-0" title="Descarcă exemplu JSON">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    <span class="hidden md:inline">Exemplu JSON</span>
+                </button>
+
+                <button id="btnClearList" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-bgCard hover:bg-red-500/20 border border-white/10 hover:border-red-500/40 text-gray-400 hover:text-red-400 text-sm font-medium transition-all shrink-0" title="Șterge toată lista">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    <span class="hidden lg:inline">Șterge lista</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+
+        <!-- Player -->
+        <section class="bg-bgCard rounded-3xl overflow-hidden border border-white/10 shadow-2xl">
+            <div class="relative bg-black aspect-video w-full">
+                <video id="videoPlayer" controls playsinline class="w-full h-full object-contain bg-black">
+                    Browserul tău nu suportă redarea video HTML5.
+                </video>
+                <div id="playerEmptyState" class="hidden absolute inset-0 bg-bgCard/95 flex flex-col items-center justify-center p-6 text-center z-10">
+                    <div class="w-16 h-16 mb-4 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-gray-500">
+                        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    </div>
+                    <h3 class="text-lg font-bold text-white mb-1">Niciun film selectat</h3>
+                    <p class="text-sm text-gray-400 max-w-md">Importă un fișier JSON sau selectează un titlu din bibliotecă.</p>
+                </div>
+            </div>
+
+            <!-- Controale sub player -->
+            <div class="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-b from-bgCard to-[#14141c] border-t border-white/5">
+                <div class="space-y-1.5 min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="currentMovieIndex" class="px-2.5 py-0.5 rounded-full bg-accent/20 text-accent text-xs font-bold">#0</span>
+                        <span id="streamTypeBadge" class="px-2.5 py-0.5 rounded-full bg-white/10 text-gray-300 text-xs font-medium">—</span>
+                        <span id="subtitleStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-700/50 text-gray-300 text-xs font-medium">
+                            <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span>
+                            Fără subtitrare
+                        </span>
+                    </div>
+                    <h1 id="currentMovieTitle" class="text-lg sm:text-xl font-bold text-white truncate">Selectează un film pentru a începe</h1>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <!-- Controale Font & Stil Subtitrare -->
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10" title="Personalizează subtitrarea">
+                        <button id="btnSubSizeDown" class="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-200 text-xs font-bold transition-all" title="Micșorează fontul subtitrării">A-</button>
+                        <span id="subSizeLabel" class="text-[11px] font-semibold text-gray-300 w-9 text-center">100%</span>
+                        <button id="btnSubSizeUp" class="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-200 text-xs font-bold transition-all" title="Mărește fontul subtitrării">A+</button>
+                        <select id="subStyleSelect" class="ml-1 bg-bgMain border border-white/10 rounded-lg px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-accent" title="Stil subtitrare">
+                            <option value="white-outline">Alb + Contur</option>
+                            <option value="yellow-cinema">Galben Cinema</option>
+                            <option value="white-soft">Alb Simplu</option>
+                            <option value="serif-classic">Clasic Serif</option>
+                        </select>
+                    </div>
+                    <button id="btnRetrySubtitle" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-300 text-sm font-semibold transition-all" title="Reîncearcă încărcarea subtitrării din link">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                        <span>Reîncearcă sub</span>
+                    </button>
+                    <button id="btnLoadLocalSubtitle" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-sm font-semibold transition-all" title="Încarcă subtitrare .srt sau .vtt de pe dispozitiv">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"></path></svg>
+                        <span>Subtitrare locală</span>
+                    </button>
+                    <button id="btnPrevMovie" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-white text-sm font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                        <span>Anteriorul</span>
+                    </button>
+                    <button id="btnNextMovie" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-accent to-accentOrange hover:opacity-90 text-white text-sm font-semibold transition-all shadow-lg shadow-accent/25 disabled:opacity-40 disabled:cursor-not-allowed">
+                        <span>Următorul</span>
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Bibliotecă -->
+        <section class="space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-xl font-bold text-white flex flex-wrap items-center gap-2.5">
+                        Biblioteca mea
+                        <span id="totalMoviesCount" class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-white/10 text-gray-300">0 titluri</span>
+                        <span id="exportedAtBadge" class="hidden px-2.5 py-0.5 text-xs font-medium rounded-full bg-accentOrange/15 border border-accentOrange/30 text-accentOrange"></span>
+                    </h2>
+                    <p class="text-xs text-gray-400 mt-0.5">Compatibil 100% cu <span class="text-gray-300 font-medium">VeziPlayer_MediaList.json</span>. Poți trage un fișier JSON oriunde pe pagină.</p>
+                </div>
+
+                <div class="relative w-full sm:w-80">
+                    <svg class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    <input type="text" id="searchInput" placeholder="Caută film sau episod..." class="w-full pl-10 pr-9 py-2.5 rounded-xl bg-bgCard border border-white/10 focus:border-accent focus:outline-none text-sm text-white placeholder-gray-500 transition-colors">
+                    <button id="btnClearSearch" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+            </div>
+
+            <div id="moviesGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5"></div>
+
+            <div id="emptyCatalogMessage" class="hidden bg-bgCard border border-white/10 rounded-2xl p-12 text-center">
+                <p class="text-gray-400 text-base">Nu am găsit niciun film care să corespundă criteriilor.</p>
+            </div>
+
+            <div id="paginationContainer" class="flex flex-wrap items-center justify-center gap-2 pt-4"></div>
+        </section>
+    </main>
+
+    <footer class="border-t border-white/10 py-6 mt-12">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-gray-500 space-y-1">
+            <div>CineStream v2 • Player HTML5 cu suport MP4 / WebM / HLS (.m3u8) + subtitrări SRT/VTT</div>
+            <div class="text-gray-600">Recomandare: deschide prin <code class="text-gray-400">python -m http.server 8080</code> pentru subtitrări fără probleme CORS.</div>
+        </div>
+    </footer>
+
+    <!-- Modal Paste JSON -->
+    <div id="pasteModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-bgCard border border-white/15 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-bold text-white">Importă manual (Paste JSON)</h3>
+                <button id="btnClosePasteModal" class="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <p class="text-xs text-gray-400">
+                Lipește obiectul JSON exportat de VeziPlayer (<code class="text-emerald-400">{ exportedAt, items: [...] }</code>) sau un array direct.
+            </p>
+            <textarea id="pasteJsonTextarea" rows="12" placeholder='{
+  "exportedAt": "1798012044423",
+  "items": [
+    {
+      "title": "Nume Film sau Episod",
+      "videoUrl": "https://exemplu.com/master.m3u8",
+      "subtitleUrl": "https://exemplu.com/subtitrare.vtt",
+      "posterUrl": ""
+    }
+  ]
+}' class="w-full p-4 rounded-xl bg-bgMain border border-white/10 focus:border-accent focus:outline-none text-xs font-mono text-gray-200 resize-y"></textarea>
+            <div class="flex justify-end gap-3">
+                <button id="btnCancelPaste" class="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors">Anulează</button>
+                <button id="btnConfirmPaste" class="px-5 py-2 rounded-xl bg-accent hover:bg-accentHover text-white text-sm font-semibold transition-colors">Importă</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+/**********************************************************
+ * CONFIG & STATE
+ **********************************************************/
+const STORAGE_KEY = 'cinestream_movies_list_v2';
+const EXPORTED_AT_KEY = 'cinestream_exported_at_v2';
+const ITEMS_PER_PAGE = 20;
+
+const DEMO_MOVIES = [
+    { title: "Big Buck Bunny (Demo MP4)", videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", subtitleUrl: "", posterUrl: "" },
+    { title: "Sintel (Open Movie MP4)", videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", subtitleUrl: "", posterUrl: "" },
+    { title: "Tears of Steel (HLS)", videoUrl: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", subtitleUrl: "", posterUrl: "" }
+];
+
+let movies = [];
+let filteredMovies = [];
+let exportedAtTimestamp = null;
+let currentIndex = -1;
+let currentPage = 1;
+let hlsInstance = null;
+let activeSubtitleBlobUrl = null;
+
+const videoPlayer = document.getElementById('videoPlayer');
+const playerEmptyState = document.getElementById('playerEmptyState');
+const currentMovieTitle = document.getElementById('currentMovieTitle');
+const currentMovieIndex = document.getElementById('currentMovieIndex');
+const streamTypeBadge = document.getElementById('streamTypeBadge');
+const subtitleStatusBadge = document.getElementById('subtitleStatusBadge');
+const btnPrevMovie = document.getElementById('btnPrevMovie');
+const btnNextMovie = document.getElementById('btnNextMovie');
+const btnLoadLocalSubtitle = document.getElementById('btnLoadLocalSubtitle');
+const localSubtitleInput = document.getElementById('localSubtitleInput');
+const moviesGrid = document.getElementById('moviesGrid');
+const emptyCatalogMessage = document.getElementById('emptyCatalogMessage');
+const totalMoviesCount = document.getElementById('totalMoviesCount');
+const exportedAtBadge = document.getElementById('exportedAtBadge');
+const paginationContainer = document.getElementById('paginationContainer');
+const searchInput = document.getElementById('searchInput');
+const btnClearSearch = document.getElementById('btnClearSearch');
+const jsonFileInput = document.getElementById('jsonFileInput');
+const dragOverlay = document.getElementById('dragOverlay');
+const pasteModal = document.getElementById('pasteModal');
+const pasteJsonTextarea = document.getElementById('pasteJsonTextarea');
+
+/**********************************************************
+ * UTILS
+ **********************************************************/
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    const toast = document.createElement('div');
+    const colors = {
+        success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+        error: 'bg-red-950/95 border-red-500/40 text-red-200',
+        info: 'bg-bgCard/95 border-white/15 text-gray-200'
+    };
+    toast.className = `pointer-events-auto p-3.5 rounded-xl border shadow-xl text-sm font-medium flex items-center justify-between gap-3 backdrop-blur-md transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+    toast.innerHTML = `<span>${message}</span>`;
+    container.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+    setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+    }, 4200);
+}
+
+function setSubtitleStatus(status, text) {
+    const styles = {
+        none:    { bg: 'bg-gray-700/50 text-gray-300',   dot: 'bg-gray-400' },
+        loading: { bg: 'bg-amber-500/20 text-amber-300',  dot: 'bg-amber-400 animate-pulse' },
+        success: { bg: 'bg-emerald-500/20 text-emerald-300', dot: 'bg-emerald-400' },
+        error:   { bg: 'bg-red-500/20 text-red-300',     dot: 'bg-red-400' }
+    };
+    const s = styles[status] || styles.none;
+    subtitleStatusBadge.className = `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${s.bg}`;
+    subtitleStatusBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${s.dot}"></span>${text}`;
+}
+
+function getPosterGradient(title) {
+    const palettes = [
+        ['#1e1b4b', '#e11d48'], ['#0f172a', '#f97316'], ['#1f2937', '#7c3aed'],
+        ['#172554', '#0ea5e9'], ['#3b0764', '#ec4899'], ['#052e16', '#10b981'],
+        ['#450a0a', '#ea580c'], ['#18181b', '#e50914']
+    ];
+    let hash = 0;
+    for (let i = 0; i < title.length; i++) hash = title.charCodeAt(i) + ((hash << 5) - hash);
+    const pair = palettes[Math.abs(hash) % palettes.length];
+    return `linear-gradient(155deg, ${pair[0]} 0%, #0f0f13 55%, ${pair[1]} 100%)`;
+}
+
+function formatExportedDate(rawValue) {
+    if (!rawValue) return '';
+    const num = Number(rawValue);
+    const date = !isNaN(num) && num > 0 ? new Date(num) : new Date(rawValue);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('ro-RO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function updateExportedAtUI() {
+    const formatted = formatExportedDate(exportedAtTimestamp);
+    if (formatted) {
+        exportedAtBadge.textContent = `Exportat: ${formatted}`;
+        exportedAtBadge.classList.remove('hidden');
+    } else {
+        exportedAtBadge.classList.add('hidden');
+    }
+}
+
+function escapeHtml(str) {
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**********************************************************
+ * NORMALIZARE + DEDUPLICARE
+ **********************************************************/
+function normalizeMovieObject(raw, index) {
+    if (!raw || typeof raw !== 'object') return null;
+    const title = (raw.title || raw.titlu || raw.name || raw.nume || `Titlu necunoscut #${index + 1}`).toString().trim();
+    const videoUrl = (raw.videoUrl || raw.video || raw.url || raw.src || raw.link || '').toString().trim();
+    const subtitleUrl = (raw.subtitleUrl || raw.subtitle || raw.sub || raw.subtitrare || '').toString().trim();
+    const posterUrl = (raw.posterUrl || raw.poster || raw.cover || raw.image || raw.coperta || raw.thumbnail || '').toString().trim();
+    if (!videoUrl) return null;
+    return { title, videoUrl, subtitleUrl, posterUrl };
+}
+
+function deduplicateMovies(list) {
+    const seen = new Set();
+    const result = [];
+    for (const item of list) {
+        const cleanUrl = item.videoUrl.split('?')[0].replace(/\/index-v\d+-a\d+\.m3u8$/i, '/master.m3u8');
+        const key = (item.title + '|' + cleanUrl).toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            result.push(item);
+        }
+    }
+    return result;
+}
+
+function processImportedJsonText(jsonText) {
+    try {
+        const parsed = JSON.parse(jsonText);
+        const list = Array.isArray(parsed)
+            ? parsed
+            : (Array.isArray(parsed.items) ? parsed.items : (Array.isArray(parsed.movies) ? parsed.movies : null));
+
+        if (!list || list.length === 0) {
+            showToast('Fișierul JSON trebuie să conțină o listă `items` sau un array de filme.', 'error');
+            return;
+        }
+
+        let normalized = list.map((item, idx) => normalizeMovieObject(item, idx)).filter(Boolean);
+        const before = normalized.length;
+        normalized = deduplicateMovies(normalized);
+
+        if (normalized.length === 0) {
+            showToast('Nu s-au găsit intrări valide cu link video (`videoUrl`).', 'error');
+            return;
+        }
+
+        movies = normalized;
+        exportedAtTimestamp = (!Array.isArray(parsed) && parsed.exportedAt) ? parsed.exportedAt : null;
+        saveMoviesToStorage();
+        updateExportedAtUI();
+
+        searchInput.value = '';
+        btnClearSearch.classList.add('hidden');
+        filteredMovies = movies.map((m, i) => ({ ...m, originalIndex: i }));
+        currentPage = 1;
+        playMovie(0, false);
+        renderCatalog();
+
+        const dateLabel = formatExportedDate(exportedAtTimestamp);
+        const extra = dateLabel ? ` (Exportat: ${dateLabel})` : '';
+        const dedupMsg = before > normalized.length ? ` (${before - normalized.length} dubluri eliminate)` : '';
+        showToast(`Au fost importate ${normalized.length} titluri${dedupMsg}${extra}.`, 'success');
+    } catch (err) {
+        console.error(err);
+        showToast('Eroare la citirea JSON-ului. Verifică sintaxa.', 'error');
+    }
+}
+
+function saveMoviesToStorage() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(movies));
+        if (exportedAtTimestamp) localStorage.setItem(EXPORTED_AT_KEY, String(exportedAtTimestamp));
+        else localStorage.removeItem(EXPORTED_AT_KEY);
+    } catch (e) { console.warn(e); }
+}
+
+function loadMoviesFromStorage() {
+    try {
+        exportedAtTimestamp = localStorage.getItem(EXPORTED_AT_KEY) || null;
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                return parsed.map((item, idx) => normalizeMovieObject(item, idx)).filter(Boolean);
+            }
+        }
+    } catch (e) { console.warn(e); }
+    return DEMO_MOVIES;
+}
+
+/**********************************************************
+ * SUBTITRARE – versiune îmbunătățită
+ **********************************************************/
+function srtToVtt(srtContent) {
+    let vtt = srtContent.replace(/\r\n|\r/g, '\n').trim();
+    vtt = vtt.replace(/^\uFEFF/, '');
+    vtt = vtt.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+    if (!vtt.startsWith('WEBVTT')) vtt = 'WEBVTT\n\n' + vtt;
+    return vtt;
+}
+
+function clearExistingSubtitles() {
+    videoPlayer.querySelectorAll('track').forEach(t => t.remove());
+    if (activeSubtitleBlobUrl) {
+        URL.revokeObjectURL(activeSubtitleBlobUrl);
+        activeSubtitleBlobUrl = null;
+    }
+}
+
+function forceShowFirstTrack() {
+    setTimeout(() => {
+        if (videoPlayer.textTracks && videoPlayer.textTracks.length > 0) {
+            for (let i = 0; i < videoPlayer.textTracks.length; i++) {
+                videoPlayer.textTracks[i].mode = i === 0 ? 'showing' : 'disabled';
+            }
+        }
+    }, 200);
+}
+
+function attachVttBlobSubtitle(vttContent, labelText) {
+    clearExistingSubtitles();
+    let clean = vttContent.replace(/^\uFEFF/, '');
+    if (!clean.trim().startsWith('WEBVTT')) clean = 'WEBVTT\n\n' + clean;
+
+    const blob = new Blob([clean], { type: 'text/vtt;charset=utf-8' });
+    activeSubtitleBlobUrl = URL.createObjectURL(blob);
+
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = labelText;
+    track.srclang = 'ro';
+    track.src = activeSubtitleBlobUrl;
+    track.default = true;
+    videoPlayer.appendChild(track);
+    forceShowFirstTrack();
+}
+
+async function loadSubtitleForMovie(subtitleUrl) {
+    clearExistingSubtitles();
+    if (!subtitleUrl) {
+        setSubtitleStatus('none', 'Fără subtitrare');
+        return;
+    }
+
+    setSubtitleStatus('loading', 'Se încarcă subtitrarea...');
+    const isSrt = /\.srt(\?|$)/i.test(subtitleUrl);
+
+    const attempts = [
+        { url: subtitleUrl, label: 'direct' },
+        { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(subtitleUrl)}`, label: 'allorigins' },
+        { url: `https://corsproxy.io/?${encodeURIComponent(subtitleUrl)}`, label: 'corsproxy' },
+        { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(subtitleUrl)}`, label: 'codetabs' },
+    ];
+
+    for (const attempt of attempts) {
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+            const response = await fetch(attempt.url, {
+                signal: controller.signal,
+                mode: 'cors',
+                credentials: 'omit',
+                cache: 'no-cache'
+            });
+            clearTimeout(timeoutId);
+
+            if (!response.ok) {
+                console.warn(`[sub] ${attempt.label} status ${response.status}`);
+                continue;
+            }
+
+            let rawText = await response.text();
+            if (!rawText || rawText.trim().length < 30) continue;
+            const trimmed = rawText.trim();
+            if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html') || trimmed.startsWith('error code:')) continue;
+
+            const vttContent = (isSrt || !trimmed.replace(/^\uFEFF/, '').startsWith('WEBVTT'))
+                ? srtToVtt(rawText)
+                : rawText;
+
+            attachVttBlobSubtitle(vttContent, 'Subtitrare RO');
+            setSubtitleStatus('success', 'Subtitrare activă');
+            console.log(`[sub] succes cu ${attempt.label}`);
+            return;
+        } catch (err) {
+            console.warn(`[sub] ${attempt.label} eșuat:`, err.message);
+        }
+    }
+
+    try {
+        const track = document.createElement('track');
+        track.kind = 'subtitles';
+        track.label = 'Subtitrare';
+        track.srclang = 'ro';
+        track.src = subtitleUrl;
+        track.default = true;
+
+        let settled = false;
+        track.addEventListener('load', () => {
+            if (settled) return;
+            settled = true;
+            setSubtitleStatus('success', 'Subtitrare activă');
+            forceShowFirstTrack();
+        });
+        track.addEventListener('error', () => {
+            if (settled) return;
+            settled = true;
+            setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+        });
+
+        videoPlayer.appendChild(track);
+        forceShowFirstTrack();
+
+        setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+            }
+        }, 6000);
+    } catch (e) {
+        setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+    }
+}
+
+/**********************************************************
+ * REDARE VIDEO
+ **********************************************************/
+function playMovie(index, autoPlay = true) {
+    if (index < 0 || index >= movies.length) {
+        if (playerEmptyState) playerEmptyState.classList.remove('hidden');
+        currentMovieTitle.textContent = 'Niciun film în bibliotecă';
+        currentMovieIndex.textContent = '#0';
+        btnPrevMovie.disabled = true;
+        btnNextMovie.disabled = true;
+        return;
+    }
+
+    if (playerEmptyState) playerEmptyState.classList.add('hidden');
+    currentIndex = index;
+    const movie = movies[index];
+
+    currentMovieTitle.textContent = movie.title;
+    currentMovieIndex.textContent = `#${index + 1} / ${movies.length}`;
+    btnPrevMovie.disabled = index <= 0;
+    btnNextMovie.disabled = index >= movies.length - 1;
+
+    if (movie.posterUrl) videoPlayer.poster = movie.posterUrl;
+    else videoPlayer.removeAttribute('poster');
+
+    if (hlsInstance) {
+        hlsInstance.destroy();
+        hlsInstance = null;
+    }
+
+    const videoUrl = movie.videoUrl;
+    const isHls = /\.m3u8(\?|$)/i.test(videoUrl);
+    streamTypeBadge.textContent = isHls ? 'HLS (.m3u8)' : (/\.webm/i.test(videoUrl) ? 'WebM' : 'MP4');
+
+    loadSubtitleForMovie(movie.subtitleUrl);
+
+    if (isHls) {
+        if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+            hlsInstance = new Hls({ enableWorker: true });
+            hlsInstance.loadSource(videoUrl);
+            hlsInstance.attachMedia(videoPlayer);
+            hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+                forceShowFirstTrack();
+                if (autoPlay) videoPlayer.play().catch(() => {});
+            });
+        } else if (videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
+            videoPlayer.src = videoUrl;
+            if (autoPlay) videoPlayer.play().catch(() => {});
+        } else {
+            showToast('Browserul tău nu suportă streamuri HLS.', 'error');
+        }
+    } else {
+        videoPlayer.src = videoUrl;
+        if (autoPlay) videoPlayer.play().catch(() => {});
+    }
+
+    renderCatalog();
+}
+
+/**********************************************************
+ * CATALOG + PAGINARE
+ **********************************************************/
+function applySearchFilter() {
+    const query = searchInput.value.trim().toLowerCase();
+    btnClearSearch.classList.toggle('hidden', query.length === 0);
+    filteredMovies = movies
+        .map((m, idx) => ({ ...m, originalIndex: idx }))
+        .filter(m => m.title.toLowerCase().includes(query));
+    currentPage = 1;
+    renderCatalog();
+}
+
+function createFallbackPosterHtml(item) {
+    const gradient = getPosterGradient(item.title);
+    const isHls = /\.m3u8/i.test(item.videoUrl);
+    return `
+        <div class="w-full h-full flex flex-col items-center justify-center p-4 text-center relative" style="background: ${gradient};">
+            <div class="w-12 h-12 mb-3 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-sm flex items-center justify-center text-white/90 shadow-lg">
+                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </div>
+            <p class="text-xs font-bold text-white/95 line-clamp-3 leading-snug drop-shadow">${escapeHtml(item.title)}</p>
+            <div class="mt-3 flex items-center gap-1.5 flex-wrap justify-center">
+                <span class="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[10px] font-bold text-gray-200">${isHls ? 'HLS' : 'MP4'}</span>
+                ${item.subtitleUrl ? `<span class="px-2 py-0.5 rounded bg-emerald-600/80 text-[10px] font-bold text-white">SUB RO</span>` : ''}
+            </div>
+        </div>`;
+}
+
+function renderCatalog() {
+    totalMoviesCount.textContent = `${filteredMovies.length} ${filteredMovies.length === 1 ? 'titlu' : 'titluri'}`;
+    moviesGrid.innerHTML = '';
+
+    if (filteredMovies.length === 0) {
+        emptyCatalogMessage.classList.remove('hidden');
+        paginationContainer.innerHTML = '';
+        return;
+    }
+    emptyCatalogMessage.classList.add('hidden');
+
+    const totalPages = Math.ceil(filteredMovies.length / ITEMS_PER_PAGE) || 1;
+    if (currentPage > totalPages) currentPage = totalPages;
+
+    const startIdx = (currentPage - 1) * ITEMS_PER_PAGE;
+    const pageItems = filteredMovies.slice(startIdx, startIdx + ITEMS_PER_PAGE);
+
+    pageItems.forEach(item => {
+        const isActive = item.originalIndex === currentIndex;
+        const isHls = /\.m3u8/i.test(item.videoUrl);
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `group relative flex flex-col text-left bg-bgCard rounded-2xl overflow-hidden border transition-all duration-200 hover:-translate-y-1 hover:bg-bgCardHover ${isActive ? 'active-movie-card border-accent' : 'border-white/10 hover:border-white/25'}`;
+        card.onclick = () => {
+            playMovie(item.originalIndex, true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+
+        const posterWrapper = document.createElement('div');
+        posterWrapper.className = 'relative aspect-[2/3] w-full bg-black/50 overflow-hidden';
+
+        const overlayHtml = `
+            <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent pointer-events-none"></div>
+            <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-black/75 backdrop-blur-sm text-white text-[11px] font-bold border border-white/10">#${item.originalIndex + 1}</span>
+            <div class="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
+                <span class="px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-gray-200 text-[9px] font-bold border border-white/10">${isHls ? 'HLS' : 'MP4'}</span>
+                ${item.subtitleUrl ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[9px] font-bold uppercase shadow">SUB RO</span>` : ''}
+            </div>
+            ${isActive ? `
+                <div class="absolute inset-0 flex items-center justify-center bg-black/40">
+                    <div class="w-12 h-12 rounded-full bg-accent text-white flex items-center justify-center shadow-lg">
+                        <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    </div>
+                </div>` : `
+                <div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
+                    <div class="w-11 h-11 rounded-full bg-white/20 backdrop-blur-md text-white flex items-center justify-center border border-white/30">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    </div>
+                </div>`}`;
+
+        if (item.posterUrl) {
+            const img = document.createElement('img');
+            img.src = item.posterUrl;
+            img.alt = item.title;
+            img.loading = 'lazy';
+            img.className = 'w-full h-full object-cover transition-transform duration-300 group-hover:scale-105';
+            img.onerror = () => { posterWrapper.innerHTML = createFallbackPosterHtml(item) + overlayHtml; };
+            posterWrapper.appendChild(img);
+        } else {
+            posterWrapper.innerHTML = createFallbackPosterHtml(item);
+        }
+
+        const overlayContainer = document.createElement('div');
+        overlayContainer.innerHTML = overlayHtml;
+        while (overlayContainer.firstChild) posterWrapper.appendChild(overlayContainer.firstChild);
+
+        const titleBlock = document.createElement('div');
+        titleBlock.className = 'p-3';
+        titleBlock.innerHTML = `<h3 class="text-sm font-semibold text-white line-clamp-2 leading-snug ${isActive ? 'text-accent' : 'group-hover:text-white'}">${escapeHtml(item.title)}</h3>`;
+
+        card.appendChild(posterWrapper);
+        card.appendChild(titleBlock);
+        moviesGrid.appendChild(card);
+    });
+
+    renderPagination(totalPages);
+}
+
+function renderPagination(totalPages) {
+    paginationContainer.innerHTML = '';
+    if (totalPages <= 1) return;
+
+    const createBtn = (label, page, disabled = false, active = false) => {
+        const btn = document.createElement('button');
+        btn.textContent = label;
+        btn.disabled = disabled;
+        btn.className = `px-3.5 py-2 rounded-xl text-sm font-medium transition-colors border ${active ? 'bg-accent border-accent text-white' : 'bg-bgCard border-white/10 text-gray-300 hover:bg-bgCardHover disabled:opacity-40 disabled:cursor-not-allowed'}`;
+        if (!disabled) {
+            btn.onclick = () => {
+                currentPage = page;
+                renderCatalog();
+                moviesGrid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            };
+        }
+        return btn;
+    };
+
+    paginationContainer.appendChild(createBtn('‹ Înapoi', currentPage - 1, currentPage === 1));
+    for (let p = 1; p <= totalPages; p++) {
+        if (p === 1 || p === totalPages || (p >= currentPage - 2 && p <= currentPage + 2)) {
+            paginationContainer.appendChild(createBtn(p, p, false, p === currentPage));
+        } else if (p === currentPage - 3 || p === currentPage + 3) {
+            const dots = document.createElement('span');
+            dots.textContent = '...';
+            dots.className = 'px-2 text-gray-500';
+            paginationContainer.appendChild(dots);
+        }
+    }
+    paginationContainer.appendChild(createBtn('Înainte ›', currentPage + 1, currentPage === totalPages));
+}
+
+/**********************************************************
+ * EVENIMENTE
+ **********************************************************/
+document.getElementById('btnImportFile').addEventListener('click', () => jsonFileInput.click());
+
+jsonFileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => processImportedJsonText(ev.target.result);
+    reader.readAsText(file, 'UTF-8');
+    jsonFileInput.value = '';
+});
+
+document.getElementById('btnRetrySubtitle').addEventListener('click', () => {
+    if (currentIndex >= 0 && movies[currentIndex] && movies[currentIndex].subtitleUrl) {
+        loadSubtitleForMovie(movies[currentIndex].subtitleUrl);
+        showToast('Se reîncearcă încărcarea subtitrării...', 'info');
+    } else {
+        showToast('Nu există subtitrare pentru acest titlu.', 'error');
+    }
+});
+
+btnLoadLocalSubtitle.addEventListener('click', () => localSubtitleInput.click());
+localSubtitleInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        const rawText = ev.target.result;
+        const isSrt = file.name.toLowerCase().endsWith('.srt');
+        const vttContent = (isSrt || !rawText.trim().replace(/^\uFEFF/, '').startsWith('WEBVTT'))
+            ? srtToVtt(rawText)
+            : rawText;
+        attachVttBlobSubtitle(vttContent, `Local (${file.name})`);
+        setSubtitleStatus('success', 'Subtitrare locală activă');
+        showToast(`Subtitrarea "${file.name}" a fost încărcată!`, 'success');
+    };
+    reader.readAsText(file, 'UTF-8');
+    localSubtitleInput.value = '';
+});
+
+document.getElementById('btnDownloadSample').addEventListener('click', () => {
+    const sample = { exportedAt: String(Date.now()), items: DEMO_MOVIES };
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'VeziPlayer_MediaList_exemplu.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Fișierul exemplu a fost descărcat.', 'success');
+});
+
+document.getElementById('btnClearList').addEventListener('click', () => {
+    movies = [];
+    filteredMovies = [];
+    exportedAtTimestamp = null;
+    currentIndex = -1;
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(EXPORTED_AT_KEY);
+    updateExportedAtUI();
+    videoPlayer.pause();
+    videoPlayer.removeAttribute('src');
+    clearExistingSubtitles();
+    playMovie(-1, false);
+    renderCatalog();
+    showToast('Lista de filme a fost ștearsă.', 'info');
+});
+
+btnPrevMovie.addEventListener('click', () => { if (currentIndex > 0) playMovie(currentIndex - 1, true); });
+btnNextMovie.addEventListener('click', () => { if (currentIndex < movies.length - 1) playMovie(currentIndex + 1, true); });
+
+searchInput.addEventListener('input', applySearchFilter);
+btnClearSearch.addEventListener('click', () => {
+    searchInput.value = '';
+    applySearchFilter();
+});
+
+// Paste modal
+document.getElementById('btnOpenPasteModal').addEventListener('click', () => {
+    pasteModal.classList.remove('hidden');
+    pasteJsonTextarea.focus();
+});
+document.getElementById('btnClosePasteModal').addEventListener('click', () => pasteModal.classList.add('hidden'));
+document.getElementById('btnCancelPaste').addEventListener('click', () => pasteModal.classList.add('hidden'));
+document.getElementById('btnConfirmPaste').addEventListener('click', () => {
+    const text = pasteJsonTextarea.value.trim();
+    if (!text) return;
+    processImportedJsonText(text);
+    pasteModal.classList.add('hidden');
+    pasteJsonTextarea.value = '';
+});
+
+// Drag & Drop
+['dragenter', 'dragover'].forEach(evt => {
+    window.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dragOverlay.classList.add('active');
+    });
+});
+['dragleave', 'drop'].forEach(evt => {
+    window.addEventListener(evt, (e) => {
+        e.preventDefault();
+        if (evt === 'dragleave' && e.relatedTarget) return;
+        dragOverlay.classList.remove('active');
+    });
+});
+window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragOverlay.classList.remove('active');
+    const file = e.dataTransfer.files[0];
+    if (file && (file.type === 'application/json' || file.name.endsWith('.json'))) {
+        const reader = new FileReader();
+        reader.onload = (ev) => processImportedJsonText(ev.target.result);
+        reader.readAsText(file, 'UTF-8');
+    } else {
+        showToast('Trage un fișier .json valid.', 'error');
+    }
+});
+
+// Keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea') return;
+    if (e.code === 'Space') {
+        e.preventDefault();
+        if (videoPlayer.paused) videoPlayer.play().catch(() => {});
+        else videoPlayer.pause();
+    } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        videoPlayer.currentTime = Math.min(videoPlayer.duration || Infinity, videoPlayer.currentTime + 10);
+    } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        videoPlayer.currentTime = Math.max(0, videoPlayer.currentTime - 10);
+    } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        if (!document.fullscreenElement) videoPlayer.requestFullscreen?.().catch(() => {});
+        else document.exitFullscreen?.().catch(() => {});
+    }
+});
+
+/**********************************************************
+ * SUBTITLE APPEARANCE (Fără background + Font & Stil)
+ **********************************************************/
+const SUB_SETTINGS_KEY = 'cinestream_sub_settings_v1';
+const SUB_STYLES = {
+    'white-outline': {
+        color: '#ffffff',
+        font: "'Inter', sans-serif",
+        weight: '600',
+        shadow: '0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000'
+    },
+    'yellow-cinema': {
+        color: '#facc15',
+        font: "'Inter', sans-serif",
+        weight: '700',
+        shadow: '0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000'
+    },
+    'white-soft': {
+        color: '#ffffff',
+        font: "'Inter', sans-serif",
+        weight: '500',
+        shadow: '0 2px 8px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 1)'
+    },
+    'serif-classic': {
+        color: '#ffffff',
+        font: "Georgia, 'Times New Roman', serif",
+        weight: '600',
+        shadow: '0 2px 6px rgba(0, 0, 0, 0.95), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000'
+    }
+};
+
+let subScalePercent = 100;
+let subStyleKey = 'white-outline';
+
+function applySubtitleSettings() {
+    const preset = SUB_STYLES[subStyleKey] || SUB_STYLES['white-outline'];
+    const baseRem = 1.25;
+    const computedRem = (baseRem * (subScalePercent / 100)).toFixed(2);
+    const root = document.documentElement.style;
+    root.setProperty('--sub-size', `${computedRem}rem`);
+    root.setProperty('--sub-color', preset.color);
+    root.setProperty('--sub-font', preset.font);
+    root.setProperty('--sub-weight', preset.weight);
+    root.setProperty('--sub-shadow', preset.shadow);
+
+    const label = document.getElementById('subSizeLabel');
+    const select = document.getElementById('subStyleSelect');
+    if (label) label.textContent = `${subScalePercent}%`;
+    if (select) select.value = subStyleKey;
+
+    try {
+        localStorage.setItem(SUB_SETTINGS_KEY, JSON.stringify({ subScalePercent, subStyleKey }));
+    } catch (e) {}
+}
+
+function loadSubtitleSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SUB_SETTINGS_KEY));
+        if (saved) {
+            if (typeof saved.subScalePercent === 'number') subScalePercent = Math.min(200, Math.max(70, saved.subScalePercent));
+            if (saved.subStyleKey && SUB_STYLES[saved.subStyleKey]) subStyleKey = saved.subStyleKey;
+        }
+    } catch (e) {}
+    applySubtitleSettings();
+}
+
+document.getElementById('btnSubSizeDown').addEventListener('click', () => {
+    subScalePercent = Math.max(70, subScalePercent - 10);
+    applySubtitleSettings();
+});
+document.getElementById('btnSubSizeUp').addEventListener('click', () => {
+    subScalePercent = Math.min(200, subScalePercent + 10);
+    applySubtitleSettings();
+});
+document.getElementById('subStyleSelect').addEventListener('change', (e) => {
+    subStyleKey = e.target.value;
+    applySubtitleSettings();
+});
+
+/**********************************************************
+ * INIT
+ **********************************************************/
+window.addEventListener('DOMContentLoaded', () => {
+    loadSubtitleSettings();
+    movies = loadMoviesFromStorage();
+    updateExportedAtUI();
+    filteredMovies = movies.map((m, i) => ({ ...m, originalIndex: i }));
+    if (movies.length > 0) playMovie(0, false);
+    else playMovie(-1, false);
+    renderCatalog();
+});
+</script>
+</body>
+</html>
