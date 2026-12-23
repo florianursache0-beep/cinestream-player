@@ -88,6 +88,3 @@
     }
   ]
 }
-```[cite: 6]
-
-După **Commit changes** pe `main`, redeschide aplicația pe TV; dacă rămâne la 12 sau nu coboară pe ultimele 2 titluri, aplică și modificările la `keydown` și `updateFocus` din pasul anterior.
