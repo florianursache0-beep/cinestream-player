@@ -42,6 +42,15 @@
             font-weight: var(--sub-weight, 600);
             text-shadow: var(--sub-shadow, 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000);
         }
+        #subtitleOverlayCue {
+            background-color: transparent;
+            color: var(--sub-color, #ffffff);
+            font-family: var(--sub-font, 'Inter', sans-serif);
+            font-size: var(--sub-size, 1.25rem);
+            font-weight: var(--sub-weight, 600);
+            text-shadow: var(--sub-shadow, 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000);
+            line-height: 1.35;
+        }
         .drag-overlay { opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
         .drag-overlay.active { opacity: 1; pointer-events: all; }
         @keyframes pulse-border {
@@ -110,10 +119,14 @@
 
         <!-- Player -->
         <section class="bg-bgCard rounded-3xl overflow-hidden border border-white/10 shadow-2xl">
-            <div class="relative bg-black aspect-video w-full">
+            <div id="playerContainer" class="relative bg-black aspect-video w-full">
                 <video id="videoPlayer" controls playsinline class="w-full h-full object-contain bg-black">
                     Browserul tău nu suportă redarea video HTML5.
                 </video>
+                <!-- Overlay subtitrare sincronizat (fallback când proxy-urile/CORS blochează <track>) -->
+                <div id="subtitleOverlay" class="hidden pointer-events-none absolute inset-x-4 bottom-14 sm:bottom-16 flex justify-center z-20">
+                    <div id="subtitleOverlayCue" class="max-w-4xl text-center px-3 py-1"></div>
+                </div>
                 <div id="playerEmptyState" class="hidden absolute inset-0 bg-bgCard/95 flex flex-col items-center justify-center p-6 text-center z-10">
                     <div class="w-16 h-16 mb-4 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-gray-500">
                         <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
@@ -259,8 +272,13 @@ let currentIndex = -1;
 let currentPage = 1;
 let hlsInstance = null;
 let activeSubtitleBlobUrl = null;
+let parsedCues = [];
+let overlaySubtitleActive = false;
 
 const videoPlayer = document.getElementById('videoPlayer');
+const playerContainer = document.getElementById('playerContainer');
+const subtitleOverlay = document.getElementById('subtitleOverlay');
+const subtitleOverlayCue = document.getElementById('subtitleOverlayCue');
 const playerEmptyState = document.getElementById('playerEmptyState');
 const currentMovieTitle = document.getElementById('currentMovieTitle');
 const currentMovieIndex = document.getElementById('currentMovieIndex');
@@ -442,7 +460,7 @@ function loadMoviesFromStorage() {
 }
 
 /**********************************************************
- * SUBTITRARE – versiune îmbunătățită
+ * SUBTITRARE – versiune îmbunătățită + OVERLAY FALLBACK
  **********************************************************/
 function srtToVtt(srtContent) {
     let vtt = srtContent.replace(/\r\n|\r/g, '\n').trim();
@@ -452,12 +470,55 @@ function srtToVtt(srtContent) {
     return vtt;
 }
 
+function parseTimestampToSeconds(ts) {
+    const clean = ts.trim().replace(',', '.');
+    const parts = clean.split(':');
+    if (parts.length === 3) {
+        return (parseFloat(parts[0]) * 3600) + (parseFloat(parts[1]) * 60) + parseFloat(parts[2]);
+    }
+    if (parts.length === 2) {
+        return (parseFloat(parts[0]) * 60) + parseFloat(parts[1]);
+    }
+    return 0;
+}
+
+function parseSubtitlesToCues(rawText) {
+    const normalized = rawText.replace(/\r\n|\r/g, '\n').replace(/^\uFEFF/, '').trim();
+    const blocks = normalized.split(/\n\s*\n/);
+    const cues = [];
+    const timeLineRegex = /(\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,3})?|\d{2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*(\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,3})?|\d{2}:\d{2}(?:[.,]\d{1,3})?)/;
+
+    for (const block of blocks) {
+        const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.length === 0) continue;
+        if (lines[0].toUpperCase().startsWith('WEBVTT') || lines[0].startsWith('NOTE') || lines[0].startsWith('STYLE')) continue;
+
+        let timeLineIdx = lines.findIndex(l => timeLineRegex.test(l));
+        if (timeLineIdx === -1) continue;
+
+        const match = lines[timeLineIdx].match(timeLineRegex);
+        if (!match) continue;
+
+        const start = parseTimestampToSeconds(match[1]);
+        const end = parseTimestampToSeconds(match[2]);
+        const text = lines.slice(timeLineIdx + 1).join('\n').trim();
+        if (!text) continue;
+
+        cues.push({ start, end, text });
+    }
+    return cues;
+}
+
 function clearExistingSubtitles() {
     videoPlayer.querySelectorAll('track').forEach(t => t.remove());
     if (activeSubtitleBlobUrl) {
         URL.revokeObjectURL(activeSubtitleBlobUrl);
         activeSubtitleBlobUrl = null;
     }
+    parsedCues = [];
+    overlaySubtitleActive = false;
+    subtitleOverlay.classList.add('hidden');
+    subtitleOverlayCue.innerHTML = '';
 }
 
 function forceShowFirstTrack() {
@@ -488,6 +549,67 @@ function attachVttBlobSubtitle(vttContent, labelText) {
     forceShowFirstTrack();
 }
 
+function activateOverlaySubtitles(rawText, labelText) {
+    clearExistingSubtitles();
+    parsedCues = parseSubtitlesToCues(rawText);
+    if (parsedCues.length === 0) return false;
+    overlaySubtitleActive = true;
+    updateSubtitleOverlay();
+    setSubtitleStatus('success', labelText);
+    return true;
+}
+
+function updateSubtitleOverlay() {
+    if (!overlaySubtitleActive || parsedCues.length === 0) {
+        subtitleOverlay.classList.add('hidden');
+        return;
+    }
+    const t = videoPlayer.currentTime || 0;
+    const active = parsedCues.filter(c => t >= c.start && t <= c.end);
+    if (active.length === 0) {
+        subtitleOverlay.classList.add('hidden');
+        return;
+    }
+    const html = active.map(c => escapeHtml(c.text).replace(/\n/g, '<br>')).join('<br>');
+    subtitleOverlayCue.innerHTML = html;
+    subtitleOverlay.classList.remove('hidden');
+}
+
+function fetchViaJsonp(url, timeoutMs = 8000) {
+    return new Promise((resolve) => {
+        const callbackName = '__subJsonp_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+        const script = document.createElement('script');
+        let done = false;
+
+        const cleanup = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            delete window[callbackName];
+            script.remove();
+        };
+
+        const timer = setTimeout(() => {
+            cleanup();
+            resolve(null);
+        }, timeoutMs);
+
+        window[callbackName] = (data) => {
+            cleanup();
+            if (data && typeof data.contents === 'string') resolve(data.contents);
+            else resolve(null);
+        };
+
+        script.onerror = () => {
+            cleanup();
+            resolve(null);
+        };
+
+        script.src = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}&callback=${callbackName}`;
+        document.body.appendChild(script);
+    });
+}
+
 async function loadSubtitleForMovie(subtitleUrl) {
     clearExistingSubtitles();
     if (!subtitleUrl) {
@@ -503,12 +625,13 @@ async function loadSubtitleForMovie(subtitleUrl) {
         { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(subtitleUrl)}`, label: 'allorigins' },
         { url: `https://corsproxy.io/?${encodeURIComponent(subtitleUrl)}`, label: 'corsproxy' },
         { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(subtitleUrl)}`, label: 'codetabs' },
+        { url: `https://thingproxy.freeboard.io/fetch/${subtitleUrl}`, label: 'thingproxy' },
     ];
 
     for (const attempt of attempts) {
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 10000);
+            const timeoutId = setTimeout(() => controller.abort(), 9000);
 
             const response = await fetch(attempt.url, {
                 signal: controller.signal,
@@ -524,7 +647,7 @@ async function loadSubtitleForMovie(subtitleUrl) {
             }
 
             let rawText = await response.text();
-            if (!rawText || rawText.trim().length < 30) continue;
+            if (!rawText || rawText.trim().length < 20) continue;
             const trimmed = rawText.trim();
             if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html') || trimmed.startsWith('error code:')) continue;
 
@@ -533,7 +656,7 @@ async function loadSubtitleForMovie(subtitleUrl) {
                 : rawText;
 
             attachVttBlobSubtitle(vttContent, 'Subtitrare RO');
-            setSubtitleStatus('success', 'Subtitrare activă');
+            activateOverlaySubtitles(rawText, 'Subtitrare RO (sync)');
             console.log(`[sub] succes cu ${attempt.label}`);
             return;
         } catch (err) {
@@ -541,6 +664,21 @@ async function loadSubtitleForMovie(subtitleUrl) {
         }
     }
 
+    // Fallback JSONP (evită blocarea CORS fetch pe unele rețele)
+    const jsonpText = await fetchViaJsonp(subtitleUrl);
+    if (jsonpText && jsonpText.trim().length >= 20) {
+        const trimmed = jsonpText.trim();
+        if (!trimmed.startsWith('<!DOCTYPE') && !trimmed.startsWith('<html')) {
+            const vttContent = (isSrt || !trimmed.replace(/^\uFEFF/, '').startsWith('WEBVTT'))
+                ? srtToVtt(jsonpText)
+                : jsonpText;
+            attachVttBlobSubtitle(vttContent, 'Subtitrare RO');
+            activateOverlaySubtitles(jsonpText, 'Subtitrare RO (JSONP)');
+            return;
+        }
+    }
+
+    // Ultim fallback: <track> direct
     try {
         const track = document.createElement('track');
         track.kind = 'subtitles';
@@ -559,7 +697,7 @@ async function loadSubtitleForMovie(subtitleUrl) {
         track.addEventListener('error', () => {
             if (settled) return;
             settled = true;
-            setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+            setSubtitleStatus('error', 'Serverul blochează CORS — reîncearcă');
         });
 
         videoPlayer.appendChild(track);
@@ -568,11 +706,11 @@ async function loadSubtitleForMovie(subtitleUrl) {
         setTimeout(() => {
             if (!settled) {
                 settled = true;
-                setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+                setSubtitleStatus('error', 'Serverul blochează CORS — reîncearcă');
             }
         }, 6000);
     } catch (e) {
-        setSubtitleStatus('error', 'Eroare CORS — apasă „Subtitrare locală”');
+        setSubtitleStatus('error', 'Serverul blochează CORS — reîncearcă');
     }
 }
 
@@ -779,6 +917,17 @@ function renderPagination(totalPages) {
 /**********************************************************
  * EVENIMENTE
  **********************************************************/
+videoPlayer.addEventListener('timeupdate', updateSubtitleOverlay);
+videoPlayer.addEventListener('seeking', updateSubtitleOverlay);
+document.addEventListener('fullscreenchange', () => {
+    const fsEl = document.fullscreenElement;
+    if (fsEl && fsEl.contains(videoPlayer) && subtitleOverlay.parentElement !== fsEl) {
+        fsEl.appendChild(subtitleOverlay);
+    } else if (!fsEl && subtitleOverlay.parentElement !== playerContainer) {
+        playerContainer.appendChild(subtitleOverlay);
+    }
+});
+
 document.getElementById('btnImportFile').addEventListener('click', () => jsonFileInput.click());
 
 jsonFileInput.addEventListener('change', (e) => {
@@ -915,7 +1064,7 @@ window.addEventListener('keydown', (e) => {
         videoPlayer.currentTime = Math.max(0, videoPlayer.currentTime - 10);
     } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
-        if (!document.fullscreenElement) videoPlayer.requestFullscreen?.().catch(() => {});
+        if (!document.fullscreenElement) playerContainer.requestFullscreen?.().catch(() => {});
         else document.exitFullscreen?.().catch(() => {});
     }
 });
