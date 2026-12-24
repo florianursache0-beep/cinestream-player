@@ -51,6 +51,16 @@
             text-shadow: var(--sub-shadow, 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000);
             line-height: 1.35;
         }
+        #playerContainer:fullscreen,
+        #playerContainer:-webkit-full-screen {
+            width: 100vw;
+            height: 100vh;
+            aspect-ratio: auto;
+        }
+        #playerContainer:fullscreen #subtitleOverlay,
+        #playerContainer:-webkit-full-screen #subtitleOverlay {
+            bottom: 5.5rem;
+        }
         .drag-overlay { opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
         .drag-overlay.active { opacity: 1; pointer-events: all; }
         @keyframes pulse-border {
@@ -128,7 +138,7 @@
                 <video id="videoPlayer" controls playsinline webkit-playsinline preload="auto" x-webkit-airplay="deny" disablepictureinpicture class="w-full h-full object-contain bg-black">
                     Browserul tău nu suportă redarea video HTML5.
                 </video>
-                <div id="subtitleOverlay" class="hidden pointer-events-none absolute inset-x-4 bottom-14 sm:bottom-16 flex justify-center z-20">
+                <div id="subtitleOverlay" class="hidden pointer-events-none absolute inset-x-4 bottom-14 sm:bottom-16 flex justify-center z-30">
                     <div id="subtitleOverlayCue" class="max-w-4xl text-center px-3 py-1"></div>
                 </div>
                 <div id="playerEmptyState" class="hidden absolute inset-0 bg-bgCard/95 flex flex-col items-center justify-center p-6 text-center z-10">
@@ -160,9 +170,13 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <button id="btnForcePlay" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-accent/20 hover:bg-accent/35 border border-accent/40 text-red-200 text-sm font-semibold transition-all" title="Forțează pornirea în playerul intern">
+                    <button id="btnForcePlay" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-accent/20 hover:bg-accent/35 border border-accent/40 text-red-200 text-sm font-semibold transition-all" title="Pornește în playerul intern">
                         <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
                         <span>Pornește intern</span>
+                    </button>
+                    <button id="btnFullscreenContainer" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-sm font-semibold transition-all" title="Fullscreen cu subtitrare vizibilă">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
+                        <span>Fullscreen</span>
                     </button>
                     <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10" title="Personalizează subtitrarea">
                         <button id="btnSubSizeDown" class="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-200 text-xs font-bold transition-all" title="Micșorează fontul subtitrării">A-</button>
@@ -246,17 +260,7 @@
             <p class="text-xs text-gray-400">
                 Lipește obiectul JSON exportat de VeziPlayer (<code class="text-emerald-400">{ exportedAt, items: [...] }</code>) sau un array direct.
             </p>
-            <textarea id="pasteJsonTextarea" rows="12" placeholder='{
-  "exportedAt": "1798012044423",
-  "items": [
-    {
-      "title": "Nume Film sau Episod",
-      "videoUrl": "https://exemplu.com/master.m3u8",
-      "subtitleUrl": "https://exemplu.com/subtitrare.vtt",
-      "posterUrl": ""
-    }
-  ]
-}' class="w-full p-4 rounded-xl bg-bgMain border border-white/10 focus:border-accent focus:outline-none text-xs font-mono text-gray-200 resize-y"></textarea>
+            <textarea id="pasteJsonTextarea" rows="12" class="w-full p-4 rounded-xl bg-bgMain border border-white/10 focus:border-accent focus:outline-none text-xs font-mono text-gray-200 resize-y"></textarea>
             <div class="flex justify-end gap-3">
                 <button id="btnCancelPaste" class="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors">Anulează</button>
                 <button id="btnConfirmPaste" class="px-5 py-2 rounded-xl bg-accent hover:bg-accentHover text-white text-sm font-semibold transition-colors">Importă</button>
@@ -265,9 +269,6 @@
     </div>
 
 <script>
-/**********************************************************
- * CONFIG & STATE
- **********************************************************/
 const STORAGE_KEY = 'cinestream_movies_list_v2';
 const EXPORTED_AT_KEY = 'cinestream_exported_at_v2';
 const REMOTE_JSON_FILES = ['./VeziPlayer_MediaList.json', './movies.json'];
@@ -319,9 +320,6 @@ const dragOverlay = document.getElementById('dragOverlay');
 const pasteModal = document.getElementById('pasteModal');
 const pasteJsonTextarea = document.getElementById('pasteJsonTextarea');
 
-/**********************************************************
- * UTILS
- **********************************************************/
 function showToast(message, type = 'info') {
     const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
@@ -340,17 +338,14 @@ function showToast(message, type = 'info') {
     }, 4200);
 }
 
-function setSourceBadge(text) {
-    if (!sourceBadge) return;
-    sourceBadge.textContent = text;
-}
+function setSourceBadge(text) { if (sourceBadge) sourceBadge.textContent = text; }
 
 function setSubtitleStatus(status, text) {
     const styles = {
-        none:    { bg: 'bg-gray-700/50 text-gray-300',   dot: 'bg-gray-400' },
-        loading: { bg: 'bg-amber-500/20 text-amber-300',  dot: 'bg-amber-400 animate-pulse' },
+        none:    { bg: 'bg-gray-700/50 text-gray-300',      dot: 'bg-gray-400' },
+        loading: { bg: 'bg-amber-500/20 text-amber-300',    dot: 'bg-amber-400 animate-pulse' },
         success: { bg: 'bg-emerald-500/20 text-emerald-300', dot: 'bg-emerald-400' },
-        error:   { bg: 'bg-red-500/20 text-red-300',     dot: 'bg-red-400' }
+        error:   { bg: 'bg-red-500/20 text-red-300',       dot: 'bg-red-400' }
     };
     const s = styles[status] || styles.none;
     subtitleStatusBadge.className = `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${s.bg}`;
@@ -359,23 +354,17 @@ function setSubtitleStatus(status, text) {
 
 function setPlaybackStatus(status, text, detail = '') {
     const styles = {
-        idle:    { bg: 'bg-gray-700/50 text-gray-300',        dot: 'bg-gray-400' },
-        loading: { bg: 'bg-amber-500/20 text-amber-300',       dot: 'bg-amber-400 animate-pulse' },
-        playing: { bg: 'bg-emerald-500/20 text-emerald-300',  dot: 'bg-emerald-400' },
-        error:   { bg: 'bg-red-500/20 text-red-300',          dot: 'bg-red-400' }
+        idle:    { bg: 'bg-gray-700/50 text-gray-300',       dot: 'bg-gray-400' },
+        loading: { bg: 'bg-amber-500/20 text-amber-300',     dot: 'bg-amber-400 animate-pulse' },
+        playing: { bg: 'bg-emerald-500/20 text-emerald-300', dot: 'bg-emerald-400' },
+        error:   { bg: 'bg-red-500/20 text-red-300',        dot: 'bg-red-400' }
     };
     const s = styles[status] || styles.idle;
     playbackStatusBadge.className = `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${s.bg}`;
     playbackStatusBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${s.dot}"></span>${text}`;
-
     if (playbackErrorDetail) {
-        if (detail) {
-            playbackErrorDetail.textContent = detail;
-            playbackErrorDetail.classList.remove('hidden');
-        } else {
-            playbackErrorDetail.textContent = '';
-            playbackErrorDetail.classList.add('hidden');
-        }
+        if (detail) { playbackErrorDetail.textContent = detail; playbackErrorDetail.classList.remove('hidden'); }
+        else { playbackErrorDetail.textContent = ''; playbackErrorDetail.classList.add('hidden'); }
     }
 }
 
@@ -401,21 +390,28 @@ function formatExportedDate(rawValue) {
 
 function updateExportedAtUI() {
     const formatted = formatExportedDate(exportedAtTimestamp);
-    if (formatted) {
-        exportedAtBadge.textContent = `Exportat: ${formatted}`;
-        exportedAtBadge.classList.remove('hidden');
-    } else {
-        exportedAtBadge.classList.add('hidden');
-    }
+    if (formatted) { exportedAtBadge.textContent = `Exportat: ${formatted}`; exportedAtBadge.classList.remove('hidden'); }
+    else exportedAtBadge.classList.add('hidden');
 }
 
 function escapeHtml(str) {
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(str).replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
 }
 
-/**********************************************************
- * NORMALIZARE + DEDUPLICARE + SYNC REMOTE JSON
- **********************************************************/
+function sanitizeSubtitleText(rawText) {
+    return String(rawText || '')
+        .replace(/\{\\[^}]*\}/g, '')
+        .replace(/<\/?(?:i|b|u|s|font|span|div|p|br)[^>]*>/gi, (m) => (/^<br\s*\/?>$/i.test(m) ? '\n' : ''))
+        .replace(/&/gi, '&')
+        .replace(/"/gi, '"')
+        .replace(/'|'/gi, "'")
+        .replace(/</gi, '<')
+        .replace(/>/gi, '>')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
 function normalizeMovieObject(raw, index) {
     if (!raw || typeof raw !== 'object') return null;
     const title = (raw.title || raw.titlu || raw.name || raw.nume || `Titlu necunoscut #${index + 1}`).toString().trim();
@@ -432,27 +428,19 @@ function deduplicateMovies(list) {
     for (const item of list) {
         const cleanUrl = item.videoUrl.split('?')[0].replace(/\/index-v\d+-a\d+\.m3u8$/i, '/master.m3u8');
         const key = (item.title + '|' + cleanUrl).toLowerCase();
-        if (!seen.has(key)) {
-            seen.add(key);
-            result.push(item);
-        }
+        if (!seen.has(key)) { seen.add(key); result.push(item); }
     }
     return result;
 }
 
 function parseJsonPayload(jsonText) {
     const parsed = JSON.parse(jsonText);
-    const list = Array.isArray(parsed)
-        ? parsed
-        : (Array.isArray(parsed.items) ? parsed.items : (Array.isArray(parsed.movies) ? parsed.movies : null));
-
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : (Array.isArray(parsed.movies) ? parsed.movies : null));
     if (!list || list.length === 0) return null;
-
     let normalized = list.map((item, idx) => normalizeMovieObject(item, idx)).filter(Boolean);
     const before = normalized.length;
     normalized = deduplicateMovies(normalized);
     if (normalized.length === 0) return null;
-
     const exportedAt = (!Array.isArray(parsed) && parsed.exportedAt) ? String(parsed.exportedAt) : null;
     return { items: normalized, exportedAt, before };
 }
@@ -466,16 +454,9 @@ function applyMoviesList(normalized, exportedAt, sourceLabel, keepPlayingIfPossi
     setSourceBadge(sourceLabel);
 
     const query = searchInput.value.trim().toLowerCase();
-    filteredMovies = movies
-        .map((m, i) => ({ ...m, originalIndex: i }))
-        .filter(m => !query || m.title.toLowerCase().includes(query));
+    filteredMovies = movies.map((m, i) => ({ ...m, originalIndex: i })).filter(m => !query || m.title.toLowerCase().includes(query));
 
-    if (movies.length === 0) {
-        currentIndex = -1;
-        playMovie(-1, false);
-        renderCatalog();
-        return;
-    }
+    if (movies.length === 0) { currentIndex = -1; playMovie(-1, false); renderCatalog(); return; }
 
     let nextIdx = 0;
     if (prevMovieUrl) {
@@ -483,23 +464,14 @@ function applyMoviesList(normalized, exportedAt, sourceLabel, keepPlayingIfPossi
         if (found >= 0) nextIdx = found;
     }
 
-    if (!keepPlayingIfPossible || currentIndex === -1) {
-        currentPage = 1;
-        playMovie(nextIdx, false);
-    } else {
-        currentIndex = nextIdx;
-        renderCatalog();
-    }
+    if (!keepPlayingIfPossible || currentIndex === -1) { currentPage = 1; playMovie(nextIdx, false); }
+    else { currentIndex = nextIdx; renderCatalog(); }
 }
 
 function processImportedJsonText(jsonText, sourceLabel = 'Import local') {
     try {
         const payload = parseJsonPayload(jsonText);
-        if (!payload) {
-            showToast('JSON-ul trebuie să conțină o listă `items` sau un array cu `videoUrl`.', 'error');
-            return;
-        }
-
+        if (!payload) return showToast('JSON-ul trebuie să conțină o listă `items` sau un array cu `videoUrl`.', 'error');
         applyMoviesList(payload.items, payload.exportedAt, sourceLabel, false);
         const dateLabel = formatExportedDate(payload.exportedAt);
         const extra = dateLabel ? ` (Exportat: ${dateLabel})` : '';
@@ -516,36 +488,23 @@ async function syncRemoteJson(manual = false) {
         if (manual) showToast('Pe file:// browserul blochează fetch. Folosește GitHub Pages sau Importă JSON.', 'info');
         return false;
     }
-
     const bust = Date.now();
     for (const filePath of REMOTE_JSON_FILES) {
         try {
-            const res = await fetch(`${filePath}?t=${bust}`, {
-                cache: 'no-store',
-                headers: { 'Cache-Control': 'no-cache' }
-            });
+            const res = await fetch(`${filePath}?t=${bust}`, { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
             if (!res.ok) continue;
-
             const text = await res.text();
             const payload = parseJsonPayload(text);
             if (!payload) continue;
-
             const signature = `${payload.exportedAt || ''}|${payload.items.length}|${payload.items[0]?.videoUrl || ''}`;
             const isNew = signature !== lastRemoteSignature;
             lastRemoteSignature = signature;
-
             applyMoviesList(payload.items, payload.exportedAt, `GitHub (${filePath.replace('./', '')})`, true);
-            if (manual) {
-                showToast(`Sincronizat ${payload.items.length} titluri din ${filePath.replace('./', '')}.`, 'success');
-            } else if (isNew) {
-                showToast(`Lista a fost actualizată (${payload.items.length} titluri).`, 'info');
-            }
+            if (manual) showToast(`Sincronizat ${payload.items.length} titluri din ${filePath.replace('./', '')}.`, 'success');
+            else if (isNew) showToast(`Lista a fost actualizată (${payload.items.length} titluri).`, 'info');
             return true;
-        } catch (err) {
-            console.warn('[sync] nu s-a putut încărca', filePath, err?.message || err);
-        }
+        } catch (_) {}
     }
-
     if (manual) showToast('Nu am găsit VeziPlayer_MediaList.json lângă index.html.', 'info');
     return false;
 }
@@ -555,7 +514,7 @@ function saveMoviesToStorage() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(movies));
         if (exportedAtTimestamp) localStorage.setItem(EXPORTED_AT_KEY, String(exportedAtTimestamp));
         else localStorage.removeItem(EXPORTED_AT_KEY);
-    } catch (e) { console.warn(e); }
+    } catch (_) {}
 }
 
 function loadMoviesFromStorage() {
@@ -564,20 +523,14 @@ function loadMoviesFromStorage() {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
             const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-                return parsed.map((item, idx) => normalizeMovieObject(item, idx)).filter(Boolean);
-            }
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed.map((item, idx) => normalizeMovieObject(item, idx)).filter(Boolean);
         }
-    } catch (e) { console.warn(e); }
+    } catch (_) {}
     return DEMO_MOVIES;
 }
 
-/**********************************************************
- * SUBTITRARE – OVERLAY FALLBACK
- **********************************************************/
 function srtToVtt(srtContent) {
-    let vtt = srtContent.replace(/\r\n|\r/g, '\n').trim();
-    vtt = vtt.replace(/^\uFEFF/, '');
+    let vtt = srtContent.replace(/\r\n|\r/g, '\n').trim().replace(/^\uFEFF/, '');
     vtt = vtt.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
     if (!vtt.startsWith('WEBVTT')) vtt = 'WEBVTT\n\n' + vtt;
     return vtt;
@@ -607,7 +560,7 @@ function parseSubtitlesToCues(rawText) {
         if (!match) continue;
         const start = parseTimestampToSeconds(match[1]);
         const end = parseTimestampToSeconds(match[2]);
-        const text = lines.slice(timeLineIdx + 1).join('\n').trim();
+        const text = sanitizeSubtitleText(lines.slice(timeLineIdx + 1).join('\n'));
         if (!text) continue;
         cues.push({ start, end, text });
     }
@@ -615,19 +568,13 @@ function parseSubtitlesToCues(rawText) {
 }
 
 function stopSubtitleLoop() {
-    if (subtitleRafId) {
-        cancelAnimationFrame(subtitleRafId);
-        subtitleRafId = null;
-    }
+    if (subtitleRafId) { cancelAnimationFrame(subtitleRafId); subtitleRafId = null; }
 }
 
 function startSubtitleLoop() {
     stopSubtitleLoop();
     const tick = () => {
-        if (overlaySubtitleActive) {
-            updateSubtitleOverlay();
-            subtitleRafId = requestAnimationFrame(tick);
-        }
+        if (overlaySubtitleActive) { updateSubtitleOverlay(); subtitleRafId = requestAnimationFrame(tick); }
     };
     subtitleRafId = requestAnimationFrame(tick);
 }
@@ -635,10 +582,7 @@ function startSubtitleLoop() {
 function clearExistingSubtitles() {
     stopSubtitleLoop();
     videoPlayer.querySelectorAll('track').forEach(t => t.remove());
-    if (activeSubtitleBlobUrl) {
-        URL.revokeObjectURL(activeSubtitleBlobUrl);
-        activeSubtitleBlobUrl = null;
-    }
+    if (activeSubtitleBlobUrl) { URL.revokeObjectURL(activeSubtitleBlobUrl); activeSubtitleBlobUrl = null; }
     parsedCues = [];
     overlaySubtitleActive = false;
     subtitleOverlay.classList.add('hidden');
@@ -671,6 +615,15 @@ function attachVttBlobSubtitle(vttContent, labelText) {
     forceShowFirstTrack();
 }
 
+function syncOverlayMountToFullscreen() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl && fsEl.contains(videoPlayer) && subtitleOverlay.parentElement !== fsEl) {
+        fsEl.appendChild(subtitleOverlay);
+    } else if (!fsEl && subtitleOverlay.parentElement !== playerContainer) {
+        playerContainer.appendChild(subtitleOverlay);
+    }
+}
+
 function activateOverlaySubtitles(rawText, labelText) {
     parsedCues = parseSubtitlesToCues(rawText);
     if (parsedCues.length === 0) return false;
@@ -678,6 +631,7 @@ function activateOverlaySubtitles(rawText, labelText) {
     if (videoPlayer.textTracks && videoPlayer.textTracks.length > 0) {
         for (let i = 0; i < videoPlayer.textTracks.length; i++) videoPlayer.textTracks[i].mode = 'hidden';
     }
+    syncOverlayMountToFullscreen();
     updateSubtitleOverlay();
     startSubtitleLoop();
     setSubtitleStatus('success', labelText);
@@ -685,16 +639,10 @@ function activateOverlaySubtitles(rawText, labelText) {
 }
 
 function updateSubtitleOverlay() {
-    if (!overlaySubtitleActive || parsedCues.length === 0) {
-        subtitleOverlay.classList.add('hidden');
-        return;
-    }
+    if (!overlaySubtitleActive || parsedCues.length === 0) { subtitleOverlay.classList.add('hidden'); return; }
     const t = videoPlayer.currentTime || 0;
     const active = parsedCues.filter(c => t >= c.start && t <= c.end);
-    if (active.length === 0) {
-        subtitleOverlay.classList.add('hidden');
-        return;
-    }
+    if (active.length === 0) { subtitleOverlay.classList.add('hidden'); return; }
     subtitleOverlayCue.innerHTML = active.map(c => escapeHtml(c.text).replace(/\n/g, '<br>')).join('<br>');
     subtitleOverlay.classList.remove('hidden');
 }
@@ -704,18 +652,9 @@ function fetchViaJsonp(url, timeoutMs = 8000) {
         const callbackName = '__subJsonp_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
         const script = document.createElement('script');
         let done = false;
-        const cleanup = () => {
-            if (done) return;
-            done = true;
-            clearTimeout(timer);
-            delete window[callbackName];
-            script.remove();
-        };
+        const cleanup = () => { if (done) return; done = true; clearTimeout(timer); delete window[callbackName]; script.remove(); };
         const timer = setTimeout(() => { cleanup(); resolve(null); }, timeoutMs);
-        window[callbackName] = (data) => {
-            cleanup();
-            resolve(data && typeof data.contents === 'string' ? data.contents : null);
-        };
+        window[callbackName] = (data) => { cleanup(); resolve(data && typeof data.contents === 'string' ? data.contents : null); };
         script.onerror = () => { cleanup(); resolve(null); };
         script.src = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}&callback=${callbackName}`;
         document.body.appendChild(script);
@@ -724,26 +663,23 @@ function fetchViaJsonp(url, timeoutMs = 8000) {
 
 async function loadSubtitleForMovie(subtitleUrl) {
     clearExistingSubtitles();
-    if (!subtitleUrl) {
-        setSubtitleStatus('none', 'Fără subtitrare');
-        return;
-    }
+    if (!subtitleUrl) { setSubtitleStatus('none', 'Fără subtitrare'); return; }
     setSubtitleStatus('loading', 'Se încarcă subtitrarea...');
     const isSrt = /\.srt(\?|$)/i.test(subtitleUrl);
 
     const attempts = [
-        { url: subtitleUrl, label: 'direct' },
-        { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(subtitleUrl)}`, label: 'allorigins' },
-        { url: `https://corsproxy.io/?${encodeURIComponent(subtitleUrl)}`, label: 'corsproxy' },
-        { url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(subtitleUrl)}`, label: 'codetabs' },
-        { url: `https://thingproxy.freeboard.io/fetch/${subtitleUrl}`, label: 'thingproxy' },
+        subtitleUrl,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(subtitleUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(subtitleUrl)}`,
+        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(subtitleUrl)}`,
+        `https://thingproxy.freeboard.io/fetch/${subtitleUrl}`,
     ];
 
-    for (const attempt of attempts) {
+    for (const url of attempts) {
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 9000);
-            const response = await fetch(attempt.url, { signal: controller.signal, mode: 'cors', credentials: 'omit', cache: 'no-cache' });
+            const response = await fetch(url, { signal: controller.signal, mode: 'cors', credentials: 'omit', cache: 'no-cache' });
             clearTimeout(timeoutId);
             if (!response.ok) continue;
             const rawText = await response.text();
@@ -767,24 +703,18 @@ async function loadSubtitleForMovie(subtitleUrl) {
             return;
         }
     }
-
     setSubtitleStatus('error', 'Serverul blochează CORS — reîncearcă');
 }
 
-/**********************************************************
- * REDARE VIDEO
- **********************************************************/
 function forceInternalPlay() {
+    videoPlayer.muted = false;
     setPlaybackStatus('loading', 'Se pornește...');
     const playPromise = videoPlayer.play();
     if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch((err) => {
             videoPlayer.muted = true;
-            videoPlayer.play().then(() => {
-                setPlaybackStatus('playing', 'Redare (mut)');
-            }).catch((err2) => {
-                setPlaybackStatus('error', 'Eroare redare internă', err2?.message || 'Stream blocat de CORS / token expirat.');
-            });
+            videoPlayer.play().then(() => setPlaybackStatus('playing', 'Redare (mut)'))
+                .catch((err2) => setPlaybackStatus('error', 'Eroare redare internă', err2?.message || err?.message || 'Stream blocat.'));
         });
     }
 }
@@ -830,46 +760,48 @@ function playMovie(index, autoPlay = true) {
         currentMovieTitle.textContent = 'Niciun film în bibliotecă';
         currentMovieIndex.textContent = '#0';
         setPlaybackStatus('idle', 'În așteptare');
-        btnPrevMovie.disabled = true;
-        btnNextMovie.disabled = true;
+        btnPrevMovie.disabled = true; btnNextMovie.disabled = true;
         return;
     }
-
     if (playerEmptyState) playerEmptyState.classList.add('hidden');
     currentIndex = index;
     const movie = movies[index];
-
     currentMovieTitle.textContent = movie.title;
     currentMovieIndex.textContent = `#${index + 1} / ${movies.length}`;
     setPlaybackStatus('loading', 'Se încarcă...');
-    btnPrevMovie.disabled = index <= 0;
-    btnNextMovie.disabled = index >= movies.length - 1;
-
-    if (movie.posterUrl) videoPlayer.poster = movie.posterUrl;
-    else videoPlayer.removeAttribute('poster');
-
-    const videoUrl = movie.videoUrl;
-    const isHls = /\.m3u8(\?|$)/i.test(videoUrl);
-    streamTypeBadge.textContent = isHls ? 'HLS (.m3u8)' : (/\.webm/i.test(videoUrl) ? 'WebM' : 'MP4');
-
+    btnPrevMovie.disabled = index <= 0; btnNextMovie.disabled = index >= movies.length - 1;
+    if (movie.posterUrl) videoPlayer.poster = movie.posterUrl; else videoPlayer.removeAttribute('poster');
+    const isHls = /\.m3u8(\?|$)/i.test(movie.videoUrl);
+    streamTypeBadge.textContent = isHls ? 'HLS (.m3u8)' : (/\.webm/i.test(movie.videoUrl) ? 'WebM' : 'MP4');
     loadSubtitleForMovie(movie.subtitleUrl);
-
-    if (isHls) {
-        attachHlsWithRetry(videoUrl, autoPlay);
-    } else {
+    if (isHls) attachHlsWithRetry(movie.videoUrl, autoPlay);
+    else {
         if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
-        videoPlayer.removeAttribute('src');
-        videoPlayer.load();
-        videoPlayer.src = videoUrl;
+        videoPlayer.removeAttribute('src'); videoPlayer.load(); videoPlayer.src = videoUrl = movie.videoUrl;
         if (autoPlay) forceInternalPlay();
     }
-
     renderCatalog();
 }
 
-/**********************************************************
- * CATALOG + PAGINARE
- **********************************************************/
+async function toggleContainerFullscreen() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+        if (document.exitFullscreen) await document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        return;
+    }
+    if (playerContainer.requestFullscreen) {
+        await playerContainer.requestFullscreen().catch(() => {});
+    } else if (playerContainer.webkitRequestFullscreen) {
+        playerContainer.webkitRequestFullscreen();
+    } else if (videoPlayer.webkitEnterFullscreen) {
+        videoPlayer.webkitEnterFullscreen();
+    }
+}
+
+document.addEventListener('fullscreenchange', () => { syncOverlayMountToFullscreen(); updateSubtitleOverlay(); });
+document.addEventListener('webkitfullscreenchange', () => { syncOverlayMountToFullscreen(); updateSubtitleOverlay(); });
+
 function applySearchFilter() {
     const query = searchInput.value.trim().toLowerCase();
     btnClearSearch.classList.toggle('hidden', query.length === 0);
@@ -881,36 +813,26 @@ function applySearchFilter() {
 function createFallbackPosterHtml(item) {
     const gradient = getPosterGradient(item.title);
     const isHls = /\.m3u8/i.test(item.videoUrl);
-    return `
-        <div class="w-full h-full flex flex-col items-center justify-center p-4 text-center relative" style="background: ${gradient};">
-            <div class="w-12 h-12 mb-3 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-sm flex items-center justify-center text-white/90 shadow-lg">
-                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-            </div>
-            <p class="text-xs font-bold text-white/95 line-clamp-3 leading-snug drop-shadow">${escapeHtml(item.title)}</p>
-            <div class="mt-3 flex items-center gap-1.5 flex-wrap justify-center">
-                <span class="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[10px] font-bold text-gray-200">${isHls ? 'HLS' : 'MP4'}</span>
-                ${item.subtitleUrl ? `<span class="px-2 py-0.5 rounded bg-emerald-600/80 text-[10px] font-bold text-white">SUB RO</span>` : ''}
-            </div>
-        </div>`;
+    return `<div class="w-full h-full flex flex-col items-center justify-center p-4 text-center relative" style="background: ${gradient};">
+        <div class="w-12 h-12 mb-3 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-sm flex items-center justify-center text-white/90 shadow-lg">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <p class="text-xs font-bold text-white/95 line-clamp-3 leading-snug drop-shadow">${escapeHtml(item.title)}</p>
+        <div class="mt-3 flex items-center gap-1.5 flex-wrap justify-center">
+            <span class="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[10px] font-bold text-gray-200">${isHls ? 'HLS' : 'MP4'}</span>
+            ${item.subtitleUrl ? `<span class="px-2 py-0.5 rounded bg-emerald-600/80 text-[10px] font-bold text-white">SUB RO</span>` : ''}
+        </div>
+    </div>`;
 }
 
 function renderCatalog() {
     totalMoviesCount.textContent = `${filteredMovies.length} ${filteredMovies.length === 1 ? 'titlu' : 'titluri'}`;
     moviesGrid.innerHTML = '';
-
-    if (filteredMovies.length === 0) {
-        emptyCatalogMessage.classList.remove('hidden');
-        paginationContainer.innerHTML = '';
-        return;
-    }
+    if (filteredMovies.length === 0) { emptyCatalogMessage.classList.remove('hidden'); paginationContainer.innerHTML = ''; return; }
     emptyCatalogMessage.classList.add('hidden');
-
     const totalPages = Math.ceil(filteredMovies.length / ITEMS_PER_PAGE) || 1;
     if (currentPage > totalPages) currentPage = totalPages;
-
-    const startIdx = (currentPage - 1) * ITEMS_PER_PAGE;
-    const pageItems = filteredMovies.slice(startIdx, startIdx + ITEMS_PER_PAGE);
-
+    const pageItems = filteredMovies.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
     pageItems.forEach(item => {
         const isActive = item.originalIndex === currentIndex;
         const isHls = /\.m3u8/i.test(item.videoUrl);
@@ -918,43 +840,29 @@ function renderCatalog() {
         card.type = 'button';
         card.className = `group relative flex flex-col text-left bg-bgCard rounded-2xl overflow-hidden border transition-all duration-200 hover:-translate-y-1 hover:bg-bgCardHover ${isActive ? 'active-movie-card border-accent' : 'border-white/10 hover:border-white/25'}`;
         card.onclick = () => { playMovie(item.originalIndex, true); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-
         const posterWrapper = document.createElement('div');
         posterWrapper.className = 'relative aspect-[2/3] w-full bg-black/50 overflow-hidden';
-
-        const overlayHtml = `
-            <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent pointer-events-none"></div>
+        const overlayHtml = `<div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent pointer-events-none"></div>
             <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-black/75 backdrop-blur-sm text-white text-[11px] font-bold border border-white/10">#${item.originalIndex + 1}</span>
             <div class="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
                 <span class="px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-gray-200 text-[9px] font-bold border border-white/10">${isHls ? 'HLS' : 'MP4'}</span>
                 ${item.subtitleUrl ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[9px] font-bold uppercase shadow">SUB RO</span>` : ''}
             </div>`;
-
         if (item.posterUrl) {
             const img = document.createElement('img');
-            img.src = item.posterUrl;
-            img.alt = item.title;
-            img.loading = 'lazy';
+            img.src = item.posterUrl; img.alt = item.title; img.loading = 'lazy';
             img.className = 'w-full h-full object-cover transition-transform duration-300 group-hover:scale-105';
             img.onerror = () => { posterWrapper.innerHTML = createFallbackPosterHtml(item) + overlayHtml; };
             posterWrapper.appendChild(img);
-        } else {
-            posterWrapper.innerHTML = createFallbackPosterHtml(item);
-        }
-
+        } else posterWrapper.innerHTML = createFallbackPosterHtml(item);
         const overlayContainer = document.createElement('div');
         overlayContainer.innerHTML = overlayHtml;
         while (overlayContainer.firstChild) posterWrapper.appendChild(overlayContainer.firstChild);
-
         const titleBlock = document.createElement('div');
         titleBlock.className = 'p-3';
         titleBlock.innerHTML = `<h3 class="text-sm font-semibold text-white line-clamp-2 leading-snug ${isActive ? 'text-accent' : 'group-hover:text-white'}">${escapeHtml(item.title)}</h3>`;
-
-        card.appendChild(posterWrapper);
-        card.appendChild(titleBlock);
-        moviesGrid.appendChild(card);
+        card.appendChild(posterWrapper); card.appendChild(titleBlock); moviesGrid.appendChild(card);
     });
-
     renderPagination(totalPages);
 }
 
@@ -963,8 +871,7 @@ function renderPagination(totalPages) {
     if (totalPages <= 1) return;
     const createBtn = (label, page, disabled = false, active = false) => {
         const btn = document.createElement('button');
-        btn.textContent = label;
-        btn.disabled = disabled;
+        btn.textContent = label; btn.disabled = disabled;
         btn.className = `px-3.5 py-2 rounded-xl text-sm font-medium transition-colors border ${active ? 'bg-accent border-accent text-white' : 'bg-bgCard border-white/10 text-gray-300 hover:bg-bgCardHover disabled:opacity-40 disabled:cursor-not-allowed'}`;
         if (!disabled) btn.onclick = () => { currentPage = page; renderCatalog(); moviesGrid.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         return btn;
@@ -973,18 +880,12 @@ function renderPagination(totalPages) {
     for (let p = 1; p <= totalPages; p++) {
         if (p === 1 || p === totalPages || (p >= currentPage - 2 && p <= currentPage + 2)) paginationContainer.appendChild(createBtn(p, p, false, p === currentPage));
         else if (p === currentPage - 3 || p === currentPage + 3) {
-            const dots = document.createElement('span');
-            dots.textContent = '...';
-            dots.className = 'px-2 text-gray-500';
-            paginationContainer.appendChild(dots);
+            const dots = document.createElement('span'); dots.textContent = '...'; dots.className = 'px-2 text-gray-500'; paginationContainer.appendChild(dots);
         }
     }
     paginationContainer.appendChild(createBtn('Înainte ›', currentPage + 1, currentPage === totalPages));
 }
 
-/**********************************************************
- * EVENIMENTE
- **********************************************************/
 videoPlayer.addEventListener('timeupdate', updateSubtitleOverlay);
 videoPlayer.addEventListener('seeking', updateSubtitleOverlay);
 videoPlayer.addEventListener('playing', () => { setPlaybackStatus('playing', 'Redare activă'); if (overlaySubtitleActive) startSubtitleLoop(); });
@@ -994,12 +895,10 @@ videoPlayer.addEventListener('pause', stopSubtitleLoop);
 document.getElementById('btnSyncRemoteJson').addEventListener('click', () => syncRemoteJson(true));
 document.getElementById('btnImportFile').addEventListener('click', () => jsonFileInput.click());
 jsonFileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => processImportedJsonText(ev.target.result, 'Import manual');
-    reader.readAsText(file, 'UTF-8');
-    jsonFileInput.value = '';
+    reader.readAsText(file, 'UTF-8'); jsonFileInput.value = '';
 });
 
 document.getElementById('btnForcePlay').addEventListener('click', () => {
@@ -1011,6 +910,8 @@ document.getElementById('btnForcePlay').addEventListener('click', () => {
     }
 });
 
+document.getElementById('btnFullscreenContainer').addEventListener('click', toggleContainerFullscreen);
+
 document.getElementById('btnRetrySubtitle').addEventListener('click', () => {
     if (currentIndex >= 0 && movies[currentIndex]?.subtitleUrl) {
         loadSubtitleForMovie(movies[currentIndex].subtitleUrl);
@@ -1020,8 +921,7 @@ document.getElementById('btnRetrySubtitle').addEventListener('click', () => {
 
 btnLoadLocalSubtitle.addEventListener('click', () => localSubtitleInput.click());
 localSubtitleInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
         const rawText = ev.target.result;
@@ -1031,21 +931,15 @@ localSubtitleInput.addEventListener('change', (e) => {
         activateOverlaySubtitles(rawText, `Local (${file.name})`);
         showToast(`Subtitrarea "${file.name}" a fost încărcată!`, 'success');
     };
-    reader.readAsText(file, 'UTF-8');
-    localSubtitleInput.value = '';
+    reader.readAsText(file, 'UTF-8'); localSubtitleInput.value = '';
 });
 
 document.getElementById('btnDownloadSample').addEventListener('click', () => {
     const sample = { exportedAt: String(Date.now()), items: DEMO_MOVIES };
     const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'VeziPlayer_MediaList.json';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const a = document.createElement('a'); a.href = url; a.download = 'VeziPlayer_MediaList.json';
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 });
 
 document.getElementById('btnClearList').addEventListener('click', () => {
@@ -1065,11 +959,8 @@ document.getElementById('btnOpenPasteModal').addEventListener('click', () => { p
 document.getElementById('btnClosePasteModal').addEventListener('click', () => pasteModal.classList.add('hidden'));
 document.getElementById('btnCancelPaste').addEventListener('click', () => pasteModal.classList.add('hidden'));
 document.getElementById('btnConfirmPaste').addEventListener('click', () => {
-    const text = pasteJsonTextarea.value.trim();
-    if (!text) return;
-    processImportedJsonText(text, 'Paste JSON');
-    pasteModal.classList.add('hidden');
-    pasteJsonTextarea.value = '';
+    const text = pasteJsonTextarea.value.trim(); if (!text) return;
+    processImportedJsonText(text, 'Paste JSON'); pasteModal.classList.add('hidden'); pasteJsonTextarea.value = '';
 });
 
 ['dragenter', 'dragover'].forEach(evt => window.addEventListener(evt, (e) => { e.preventDefault(); dragOverlay.classList.add('active'); }));
@@ -1084,14 +975,8 @@ window.addEventListener('drop', (e) => {
     }
 });
 
-// Re-verifică automat JSON-ul când revii pe tab (ex. după un update pe GitHub)
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') syncRemoteJson(false);
-});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncRemoteJson(false); });
 
-/**********************************************************
- * SUBTITLE APPEARANCE
- **********************************************************/
 const SUB_SETTINGS_KEY = 'cinestream_sub_settings_v1';
 const SUB_STYLES = {
     'white-outline': { color: '#ffffff', font: "'Inter', sans-serif", weight: '600', shadow: '0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000' },
@@ -1133,18 +1018,13 @@ document.getElementById('btnSubSizeDown').addEventListener('click', () => { subS
 document.getElementById('btnSubSizeUp').addEventListener('click', () => { subScalePercent = Math.min(200, subScalePercent + 10); applySubtitleSettings(); });
 document.getElementById('subStyleSelect').addEventListener('change', (e) => { subStyleKey = e.target.value; applySubtitleSettings(); });
 
-/**********************************************************
- * INIT
- **********************************************************/
 window.addEventListener('DOMContentLoaded', async () => {
     loadSubtitleSettings();
     movies = loadMoviesFromStorage();
     updateExportedAtUI();
     filteredMovies = movies.map((m, i) => ({ ...m, originalIndex: i }));
-    if (movies.length > 0) playMovie(0, false);
-    else playMovie(-1, false);
+    if (movies.length > 0) playMovie(0, false); else playMovie(-1, false);
     renderCatalog();
-
     await syncRemoteJson(false);
 });
 </script>
